@@ -1,321 +1,425 @@
-const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
+const colors = [
+    { id: 'red', hex: '#e53935', key: 'r', kr: '빨강', en: 'RED' },
+    { id: 'blue', hex: '#1e88e5', key: 'b', kr: '파랑', en: 'BLUE' },
+    { id: 'green', hex: '#43a047', key: 'g', kr: '초록', en: 'GREEN' },
+    { id: 'yellow', hex: '#fbc02d', key: 'y', kr: '노랑', en: 'YELLOW' },
+    { id: 'purple', hex: '#8e24aa', key: 'p', kr: '보라', en: 'PURPLE' },
+    { id: 'black', hex: '#000000', key: 'k', kr: '검정', en: 'BLACK' },
+    { id: 'white', hex: '#ffffff', key: 'w', kr: '하양', en: 'WHITE' }
+];
 
-const startScreen = document.getElementById('startScreen');
-const gameOverScreen = document.getElementById('gameOverScreen');
-const scoreDisplay = document.getElementById('scoreDisplay');
-const timeDisplay = document.getElementById('timeDisplay');
-const currentScoreElem = document.getElementById('currentScore');
-const currentTimeElem = document.getElementById('currentTime');
-const finalScoreElem = document.getElementById('finalScore');
-const finalTimeElem = document.getElementById('finalTime');
-const startBtn = document.getElementById('startBtn');
-const restartBtn = document.getElementById('restartBtn');
+let currentTrial = 0;
+const totalPractice = 4;
+const totalMain = 20;
+let phase = 'start'; // 'start' or 'practice' or 'main' or 'done'
+let currentStimulus = null;
+let participantId = '';
 
-let gameState = 'START'; // START, PLAYING, GAMEOVER
+// Main phase structured conditions
+// 10 KR (5 Congruent, 5 Incongruent), 10 EN (5 Congruent, 5 Incongruent)
+let mainTrialsSequence = [];
+
+function generateMainTrials() {
+    mainTrialsSequence = [];
+    
+    // Helper to get incongruent color
+    const getIncongruent = (baseColorId) => {
+        let options = colors.filter(c => c.id !== baseColorId);
+        return options[Math.floor(Math.random() * options.length)];
+    };
+    
+    // 5 KR Congruent
+    for(let i=0; i<5; i++) {
+        let c = colors[Math.floor(Math.random() * colors.length)];
+        mainTrialsSequence.push({ isKorean: true, isCongruent: true, textObj: c, inkColorObj: c });
+    }
+    // 5 KR Incongruent
+    for(let i=0; i<5; i++) {
+        let textObj = colors[Math.floor(Math.random() * colors.length)];
+        let inkColorObj = getIncongruent(textObj.id);
+        mainTrialsSequence.push({ isKorean: true, isCongruent: false, textObj: textObj, inkColorObj: inkColorObj });
+    }
+    // 5 EN Congruent
+    for(let i=0; i<5; i++) {
+        let c = colors[Math.floor(Math.random() * colors.length)];
+        mainTrialsSequence.push({ isKorean: false, isCongruent: true, textObj: c, inkColorObj: c });
+    }
+    // 5 EN Incongruent
+    for(let i=0; i<5; i++) {
+        let textObj = colors[Math.floor(Math.random() * colors.length)];
+        let inkColorObj = getIncongruent(textObj.id);
+        mainTrialsSequence.push({ isKorean: false, isCongruent: false, textObj: textObj, inkColorObj: inkColorObj });
+    }
+    
+    // Shuffle the main trials sequence
+    mainTrialsSequence.sort(() => Math.random() - 0.5);
+}
+
+// Metrics collection
 let startTime = 0;
-let playTime = 0;
-let autoScrollY = 0;
-let scrollSpeed = 1.0;
-let currentIdx = 0;
-let score = 0;
+let resultsData = [];
+let totalErrors = 0;
 
-let stairsPos = [];
-let dirs = [];
+const phaseTitleEl = document.getElementById('phase-title');
+const progressEl = document.getElementById('progress');
+const stimulusWordEl = document.getElementById('stimulus-word');
+const stimulusCardEl = document.querySelector('.stimulus-card');
+const buttons = document.querySelectorAll('.pad-btn');
+const startBtn = document.getElementById('start-btn');
+const participantInput = document.getElementById('participant-id');
+let acceptingInput = false;
 
-// 플레이어 및 카메라 변수
-let playerX = 0;
-let playerY = 0;
-let playerVisualX = 0;
-let playerVisualY = 0;
-let camX = 0;
-let camY = 0;
-let faceDir = 1;
-
-// 애니메이션
-let isFalling = false;
-let fallVelocity = 0;
-let playerTargetX = 0;
-
-let stepX = 60;
-let stepY = 40;
-let stairWidth = 120;
-let stairHeight = 20;
-
-function generateMoreStairs(count = 50) {
-    let startIdx = stairsPos.length;
-    let lastStair = startIdx === 0 ? {x: 0, y: 0, dir: 0} : stairsPos[startIdx - 1];
-    
-    if (startIdx === 0) {
-        stairsPos.push(lastStair);
-        dirs.push(0);
-        count--;
-    }
-    
-    for(let i = 0; i < count; i++) {
-        let dir = Math.random() < 0.5 ? -1 : 1;
-        dirs.push(dir);
-        let newStair = {
-            x: lastStair.x + dir * stepX,
-            y: lastStair.y + stepY,
-            dir: dir
-        };
-        stairsPos.push(newStair);
-        lastStair = newStair;
-    }
+function init() {
+    startBtn.addEventListener('click', startExperiment);
+    participantInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') startExperiment();
+    });
 }
 
-function resetGame() {
-    stairsPos = [];
-    dirs = [];
-    generateMoreStairs(100);
+function startExperiment() {
+    participantId = participantInput.value.trim();
+    if (!participantId) {
+        alert("참가자 ID를 입력해주세요!");
+        return;
+    }
     
-    currentIdx = 0;
-    score = 0;
-    currentScoreElem.innerText = score;
-    faceDir = 1;
+    document.getElementById('start-screen').style.display = 'none';
+    document.getElementById('task-screen').style.display = 'block';
     
-    playerX = 0;
-    playerY = 0;
-    playerVisualX = 0;
-    playerVisualY = 0;
-    camX = 0;
-    camY = 0;
+    generateMainTrials();
     
-    isFalling = false;
-    fallVelocity = 0;
-    gameState = 'PLAYING';
-    startTime = Date.now();
-    playTime = 0;
-    autoScrollY = 0;
-    scrollSpeed = 1.0;
+    currentTrial = 0;
+    phase = 'practice';
+    document.addEventListener('keydown', handleKey);
     
-    startScreen.style.display = 'none';
-    gameOverScreen.style.display = 'none';
-    scoreDisplay.style.display = 'block';
-    timeDisplay.style.display = 'block';
-}
-
-function handleInput(inputDir) {
-    if (gameState !== 'PLAYING') return;
-    
-    faceDir = inputDir;
-    let expectedDir = dirs[currentIdx + 1];
-    
-    if (inputDir === expectedDir) {
-        currentIdx++;
-        score++;
-        currentScoreElem.innerText = score;
-        
-        playerX = stairsPos[currentIdx].x;
-        playerY = stairsPos[currentIdx].y;
-        
-        if (currentIdx > stairsPos.length - 30) {
-            generateMoreStairs(50);
+    // Only bind pad buttons that have data-color (ignore start/reload buttons)
+    buttons.forEach(btn => {
+        if (btn.dataset.color) {
+            btn.addEventListener('click', () => handleResponse(btn.dataset.color));
         }
+    });
+    
+    // Start experiment
+    nextTrial();
+}
+
+function nextTrial() {
+    if (phase === 'practice' && currentTrial >= totalPractice) {
+        phase = 'main';
+        currentTrial = 0;
+        alert("연습이 끝났습니다. 본 실험을 시작합니다!");
+    } else if (phase === 'main' && currentTrial >= totalMain) {
+        phase = 'done';
+        showResults();
+        return;
+    }
+    
+    currentTrial++;
+    updateUI();
+    
+    let inkColor, textObj, isKorean, isCongruent;
+    
+    if (phase === 'main') {
+        const trialConfig = mainTrialsSequence[currentTrial - 1];
+        inkColor = trialConfig.inkColorObj;
+        textObj = trialConfig.textObj;
+        isKorean = trialConfig.isKorean;
+        isCongruent = trialConfig.isCongruent;
     } else {
-        // 잘못된 방향 (게임 오버)
-        gameState = 'GAMEOVER';
-        isFalling = true;
-        fallVelocity = -10; // 점프 뛰어 오르며 떨어지는 효과
-        playerTargetX = playerVisualX + inputDir * 80;
-        
-        // 부드러운 전환을 위해 플레이어 위치 동기화
-        playerX = playerVisualX;
-        playerY = playerVisualY;
-        
+        // Random for practice
+        inkColor = colors[Math.floor(Math.random() * colors.length)];
+        textObj = colors[Math.floor(Math.random() * colors.length)];
+        isKorean = Math.random() < 0.5;
+        isCongruent = (inkColor.id === textObj.id);
+    }
+    
+    currentStimulus = {
+        inkColor: inkColor.id,
+        wordKr: textObj.kr,
+        wordEn: textObj.en,
+        isKorean: isKorean,
+        isCongruent: isCongruent,
+        correctKey: inkColor.key
+    };
+    
+    // Update display
+    stimulusWordEl.textContent = isKorean ? textObj.kr : textObj.en;
+    stimulusWordEl.style.color = inkColor.hex;
+    
+    if (inkColor.id === 'white') {
+        // Outline text so it's visible on white background
+        stimulusWordEl.style.textShadow = "-1px -1px 0 #999, 1px -1px 0 #999, -1px 1px 0 #999, 1px 1px 0 #999";
+    } else {
+        stimulusWordEl.style.textShadow = "none";
+    }
+    
+    acceptingInput = true;
+    startTime = performance.now();
+}
+
+function updateUI() {
+    const title = phase === 'practice' ? '연습' : '본 실험';
+    const total = phase === 'practice' ? totalPractice : totalMain;
+    phaseTitleEl.textContent = title;
+    progressEl.textContent = `${title} ${currentTrial} / ${total}`;
+}
+
+function handleKey(e) {
+    if (!acceptingInput || phase === 'done') return;
+    const key = e.key.toLowerCase();
+    const colorObj = colors.find(c => c.key === key);
+    if (colorObj) {
+        handleResponse(colorObj.id);
+    }
+}
+
+function handleResponse(colorId) {
+    if (!acceptingInput || phase === 'done' || phase === 'start') return;
+    
+    const rt = Math.round(performance.now() - startTime);
+    acceptingInput = false; // Prevent double inputs
+    
+    const isCorrect = (colorId === currentStimulus.inkColor);
+    
+    // Record data for both practice and main
+    if (phase === 'main' || phase === 'practice') {
+        if (phase === 'main' && !isCorrect) totalErrors++;
+        resultsData.push({ 
+            participant: participantId,
+            phase: phase,
+            trial: currentTrial, 
+            wordKr: currentStimulus.wordKr,
+            wordEn: currentStimulus.wordEn,
+            isKorean: currentStimulus.isKorean,
+            isCongruent: currentStimulus.isCongruent,
+            inkColor: currentStimulus.inkColor,
+            responseColor: colorId,
+            rt: rt, 
+            error: !isCorrect
+        });
+    }
+    
+    if (isCorrect) {
+        // Correct response
+        setTimeout(nextTrial, 200);
+    } else {
+        // Incorrect response
+        // Flash red, but proceed to next trial anyway
+        stimulusCardEl.classList.add('error');
         setTimeout(() => {
-            gameOverScreen.style.display = 'flex';
-            finalScoreElem.innerText = score;
-            finalTimeElem.innerText = playTime.toFixed(1);
-            scoreDisplay.style.display = 'none';
-            timeDisplay.style.display = 'none';
-        }, 1200);
+            stimulusCardEl.classList.remove('error');
+            setTimeout(nextTrial, 100);
+        }, 300);
     }
 }
 
-window.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-        handleInput(-1);
-    } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-        handleInput(1);
-    }
-});
-
-startBtn.addEventListener('click', resetGame);
-restartBtn.addEventListener('click', resetGame);
-
-function drawStair(x, y, opacity, isCurrent) {
-    let topColor = isCurrent ? '#a5d6a7' : '#fdfdfd';
-    let frontColor = isCurrent ? '#81c784' : '#cfcfcf';
+function showResults() {
+    stimulusWordEl.textContent = "수고하셨습니다";
+    stimulusWordEl.style.color = "#333";
+    stimulusWordEl.style.textShadow = "none";
+    phaseTitleEl.textContent = "종료";
+    progressEl.textContent = "-";
     
-    ctx.globalAlpha = opacity;
+    // Hide UI elements
+    document.querySelector('.keys-card').style.display = 'none';
+    document.querySelector('.pad-card').style.display = 'none';
+    document.querySelector('.instruction').style.display = 'none';
     
-    // Top face
-    ctx.fillStyle = topColor;
-    ctx.fillRect(x - stairWidth/2, y, stairWidth, stairHeight);
+    // Calculate stats
+    const mainTrialsOnly = resultsData.filter(d => d.phase === 'main');
+    const avgRt = mainTrialsOnly.reduce((sum, data) => sum + data.rt, 0) / mainTrialsOnly.length;
+    const errorRate = (totalErrors / totalMain) * 100;
     
-    // Front face
-    ctx.fillStyle = frontColor;
-    ctx.fillRect(x - stairWidth/2, y + stairHeight, stairWidth, stairHeight);
+    document.getElementById('avg-rt').textContent = Math.round(avgRt);
+    document.getElementById('error-rate').textContent = errorRate.toFixed(1);
     
-    // Borders
-    ctx.strokeStyle = '#9e9e9e';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x - stairWidth/2, y, stairWidth, stairHeight);
-    ctx.strokeRect(x - stairWidth/2, y + stairHeight, stairWidth, stairHeight);
+    // Filter data by language
+    const krTrials = mainTrialsOnly.filter(d => d.isKorean);
+    const enTrials = mainTrialsOnly.filter(d => !d.isKorean);
     
-    ctx.globalAlpha = 1.0;
-}
-
-function drawPlayer(x, y) {
-    let pWidth = 40;
-    let pHeight = 50;
+    const krAvgRt = krTrials.length > 0 ? krTrials.reduce((sum, d) => sum + d.rt, 0) / krTrials.length : 0;
+    const enAvgRt = enTrials.length > 0 ? enTrials.reduce((sum, d) => sum + d.rt, 0) / enTrials.length : 0;
     
-    let px = x - pWidth / 2;
-    let py = y + 10 - pHeight;
+    const krErrorRate = krTrials.length > 0 ? (krTrials.filter(d => d.error).length / krTrials.length) * 100 : 0;
+    const enErrorRate = enTrials.length > 0 ? (enTrials.filter(d => d.error).length / enTrials.length) * 100 : 0;
     
-    ctx.fillStyle = '#ff5722';
+    // Congruency Accuracy Logic
+    const krCongruentTrials = krTrials.filter(d => d.isCongruent);
+    const enCongruentTrials = enTrials.filter(d => d.isCongruent);
     
-    // 머리/몸통 (라운드 렉탱글)
-    ctx.beginPath();
-    if (ctx.roundRect) {
-        ctx.roundRect(px, py, pWidth, pHeight, 10);
-    } else {
-        ctx.fillRect(px, py, pWidth, pHeight);
-    }
-    ctx.fill();
+    const krCongruentAcc = krCongruentTrials.length > 0 ? (krCongruentTrials.filter(d => !d.error).length / krCongruentTrials.length) * 100 : 0;
+    const enCongruentAcc = enCongruentTrials.length > 0 ? (enCongruentTrials.filter(d => !d.error).length / enCongruentTrials.length) * 100 : 0;
     
-    // 눈 그리기 (방향에 따라 위치 조정)
-    let eyeOffsetX = faceDir === 1 ? 12 : 0;
+    document.getElementById('kr-cong-acc').textContent = krCongruentAcc.toFixed(1);
+    document.getElementById('en-cong-acc').textContent = enCongruentAcc.toFixed(1);
     
-    ctx.fillStyle = 'white';
-    ctx.beginPath();
-    ctx.arc(px + 8 + eyeOffsetX, py + 15, 6, 0, Math.PI*2);
-    ctx.arc(px + 20 + eyeOffsetX, py + 15, 6, 0, Math.PI*2);
-    ctx.fill();
+    // Show results section
+    document.getElementById('results-container').style.display = 'block';
     
-    ctx.fillStyle = 'black';
-    ctx.beginPath();
-    // 눈동자는 방향을 좀 더 바라보게
-    let pupilOffsetX = faceDir === 1 ? 2 : -2;
-    ctx.arc(px + 8 + eyeOffsetX + pupilOffsetX, py + 15, 3, 0, Math.PI*2);
-    ctx.arc(px + 20 + eyeOffsetX + pupilOffsetX, py + 15, 3, 0, Math.PI*2);
-    ctx.fill();
-    
-    // 입
-    ctx.strokeStyle = 'black';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (gameState === 'GAMEOVER') {
-        // O 모양 입 (놀람)
-        ctx.arc(px + 14 + eyeOffsetX, py + 30, 4, 0, Math.PI*2);
-        ctx.stroke();
-    } else {
-        // 웃는 입
-        ctx.arc(px + 14 + eyeOffsetX, py + 25, 5, 0.2 * Math.PI, 0.8 * Math.PI);
-        ctx.stroke();
-    }
-}
-
-function update() {
-    if (gameState === 'START') return;
-
-    if (gameState === 'PLAYING') {
-        playTime = (Date.now() - startTime) / 1000;
-        currentTimeElem.innerText = playTime.toFixed(1);
-        
-        // 시간 경과에 따라 스크롤 속도 증가
-        scrollSpeed = 1.0 + playTime * 0.05;
-        autoScrollY += scrollSpeed;
-        
-        // 플레이어가 카메라보다 훨씬 빨리 가면 autoScrollY도 당겨짐
-        if (playerVisualY > autoScrollY + 150) {
-            autoScrollY = playerVisualY - 150;
+    // Chart 1: Line chart for all RTs
+    const ctxRt = document.getElementById('rtChart').getContext('2d');
+    new Chart(ctxRt, {
+        type: 'line',
+        data: {
+            labels: mainTrialsOnly.map(d => d.trial),
+            datasets: [{
+                label: '반응시간 (ms)',
+                data: mainTrialsOnly.map(d => d.rt),
+                borderColor: '#1e88e5',
+                backgroundColor: 'rgba(30, 136, 229, 0.1)',
+                borderWidth: 2,
+                pointBackgroundColor: mainTrialsOnly.map(d => d.isKorean ? '#1e88e5' : '#43a047'), // Blue for KO, Green for EN
+                pointBorderColor: mainTrialsOnly.map(d => d.error ? '#e53935' : (d.isKorean ? '#1e88e5' : '#43a047')), // Red border for errors
+                pointBorderWidth: mainTrialsOnly.map(d => d.error ? 3 : 1),
+                pointRadius: mainTrialsOnly.map(d => d.error ? 6 : 4),
+                fill: true,
+                tension: 0.2
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: { beginAtZero: true, title: { display: true, text: '반응시간 (ms)' } },
+                x: { title: { display: true, text: '시행횟수 (Trial)' } }
+            },
+            plugins: {
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            const data = mainTrialsOnly[context.dataIndex];
+                            return `RT: ${data.rt}ms [${data.isKorean ? '한글' : '영어'}] ${data.error ? '(오답)' : ''}`;
+                        }
+                    }
+                }
+            }
         }
-    }
+    });
 
-    if (!isFalling) {
-        playerVisualX += (playerX - playerVisualX) * 0.4;
-        playerVisualY += (playerY - playerVisualY) * 0.4;
-    } else {
-        fallVelocity += 0.8; // 중력
-        playerVisualX += (playerTargetX - playerVisualX) * 0.15;
-        playerVisualY += fallVelocity;
-    }
-    
-    // 카메라 위치 계산 (떨어질 때는 카메라가 멈춰있거나 천천히 따라감)
-    let targetCamX = isFalling ? camX : playerVisualX;
-    let targetCamY = isFalling ? camY : Math.max(playerVisualY, autoScrollY);
-    
-    camX += (targetCamX - camX) * 0.15;
-    camY += (targetCamY - camY) * 0.15;
-    
-    // 화면 위로 밀려나면 게임 오버
-    if (gameState === 'PLAYING') {
-        let screenY = playerVisualY - camY + canvas.height / 3;
-        if (screenY < -60) {
-            gameState = 'GAMEOVER';
-            isFalling = true;
-            fallVelocity = 0;
-            playerTargetX = playerVisualX;
-            
-            setTimeout(() => {
-                gameOverScreen.style.display = 'flex';
-                finalScoreElem.innerText = score;
-                finalTimeElem.innerText = playTime.toFixed(1);
-                scoreDisplay.style.display = 'none';
-                timeDisplay.style.display = 'none';
-            }, 1200);
+    // Chart 2: Bar chart comparing KR/EN
+    const ctxCompare = document.getElementById('compareChart').getContext('2d');
+    new Chart(ctxCompare, {
+        type: 'bar',
+        data: {
+            labels: ['한글', '영어'],
+            datasets: [
+                {
+                    label: '평균 반응시간 (ms)',
+                    data: [krAvgRt, enAvgRt],
+                    backgroundColor: 'rgba(30, 136, 229, 0.7)',
+                    borderColor: '#1e88e5',
+                    borderWidth: 1,
+                    yAxisID: 'y'
+                },
+                {
+                    label: '정확도 (%)',
+                    data: [100 - krErrorRate, 100 - enErrorRate],
+                    backgroundColor: 'rgba(67, 160, 71, 0.7)',
+                    borderColor: '#43a047',
+                    borderWidth: 1,
+                    yAxisID: 'y1'
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    type: 'linear',
+                    display: true,
+                    position: 'left',
+                    title: { display: true, text: '시간 (ms)' },
+                    beginAtZero: true
+                },
+                y1: {
+                    type: 'linear',
+                    display: true,
+                    position: 'right',
+                    title: { display: true, text: '정확도 (%)' },
+                    min: 0,
+                    max: 100,
+                    grid: { drawOnChartArea: false }
+                }
+            }
         }
-    }
+    });
 }
 
-function render() {
-    // 배경 채우기
-    ctx.fillStyle = '#aed6f1';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    
-    if (gameState === 'START') return;
-    
-    ctx.save();
-    
-    const screenCenterX = canvas.width / 2;
-    const screenCenterY = canvas.height / 3;
-    
-    ctx.translate(screenCenterX - camX, screenCenterY - camY);
-    
-    // 계단 렌더링 범위
-    let startIndex = Math.max(0, currentIdx - 15);
-    let endIndex = Math.min(stairsPos.length, Math.max(currentIdx + 25, 25));
-    
-    for(let i = startIndex; i < endIndex; i++) {
-        let s = stairsPos[i];
-        
-        // 투명도 (지나간 계단은 서서히 사라짐)
-        let opacity = 1.0;
-        if (i < currentIdx - 2) {
-            opacity = Math.max(0, 1.0 - (currentIdx - 2 - i) * 0.15);
-        }
-        
-        let isCurrent = (i === currentIdx && gameState === 'PLAYING');
-        
-        if (opacity > 0) {
-            drawStair(s.x, s.y, opacity, isCurrent);
-        }
+// Google Apps Script Web App URL (여기에 복사한 URL을 붙여넣으세요)
+// 예: "https://script.google.com/macros/s/AKfycb.../exec"
+const GOOGLE_SCRIPT_URL = "여기에_웹앱_URL을_붙여넣으세요";
+
+function saveToGoogleSheets() {
+    if (resultsData.length === 0) {
+        alert("저장할 데이터가 없습니다.");
+        return;
     }
-    
-    // 플레이어 렌더링
-    drawPlayer(playerVisualX, playerVisualY);
-    
-    ctx.restore();
+
+    if (GOOGLE_SCRIPT_URL === "여기에_웹앱_URL을_붙여넣으세요") {
+        alert("구글 스프레드시트와 연결되지 않았습니다. script.js 파일에서 GOOGLE_SCRIPT_URL을 설정해주세요.");
+        return;
+    }
+
+    const saveBtn = document.getElementById('save-btn');
+    if (saveBtn) {
+        saveBtn.textContent = "저장 중...";
+        saveBtn.disabled = true;
+        saveBtn.style.opacity = "0.7";
+        saveBtn.style.cursor = "not-allowed";
+    }
+
+    // 데이터를 서버로 보낼 형식으로 정리
+    const payload = resultsData.map(row => {
+        return {
+            participant: row.participant,
+            phase: row.phase,
+            trial: row.trial,
+            wordKr: row.wordKr,
+            wordEn: row.wordEn,
+            language: row.isKorean ? "Korean" : "English",
+            congruency: row.isCongruent ? "Congruent" : "Incongruent",
+            inkColor: row.inkColor,
+            responseColor: row.responseColor,
+            correct: !row.error ? "1" : "0",
+            rt: row.rt
+        };
+    });
+
+    // fetch를 사용하여 POST 요청 전송 (text/plain으로 CORS preflight 우회)
+    fetch(GOOGLE_SCRIPT_URL, {
+        method: "POST",
+        headers: {
+            "Content-Type": "text/plain;charset=utf-8",
+        },
+        body: JSON.stringify(payload)
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.status === "success") {
+            alert("데이터가 성공적으로 구글 스프레드시트에 저장되었습니다!");
+            if (saveBtn) saveBtn.textContent = "저장 완료";
+        } else {
+            alert("저장 실패: " + data.message);
+            if (saveBtn) {
+                saveBtn.textContent = "스프레드시트에 저장";
+                saveBtn.disabled = false;
+                saveBtn.style.opacity = "1";
+                saveBtn.style.cursor = "pointer";
+            }
+        }
+    })
+    .catch(error => {
+        console.error("Error!", error);
+        alert("오류가 발생했습니다. 개발자 도구의 콘솔을 확인하세요.");
+        if (saveBtn) {
+            saveBtn.textContent = "스프레드시트에 저장";
+            saveBtn.disabled = false;
+            saveBtn.style.opacity = "1";
+            saveBtn.style.cursor = "pointer";
+        }
+    });
 }
 
-function loop() {
-    update();
-    render();
-    requestAnimationFrame(loop);
-}
-
-// 배경을 초기화하기 위해 루프 시작
-requestAnimationFrame(loop);
+// Ensure the page is ready
+window.onload = init;
